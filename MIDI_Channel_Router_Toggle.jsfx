@@ -1,0 +1,105 @@
+desc:MIDI Channel Router (toggle outputs 1-16)
+//tags: MIDI routing
+//author: Harley Ganiere
+
+// One MIDI input -> any combination of the 16 MIDI channels.
+// Each channel has its own On/Off toggle, so you can send to 1 only,
+// 1-4, 1+5, all 16, etc. Built for multi-part setups like the Yamaha MODX.
+
+slider1:1<0,1,1{Off,On}>Out 1
+slider2:0<0,1,1{Off,On}>Out 2
+slider3:0<0,1,1{Off,On}>Out 3
+slider4:0<0,1,1{Off,On}>Out 4
+slider5:0<0,1,1{Off,On}>Out 5
+slider6:0<0,1,1{Off,On}>Out 6
+slider7:0<0,1,1{Off,On}>Out 7
+slider8:0<0,1,1{Off,On}>Out 8
+slider9:0<0,1,1{Off,On}>Out 9
+slider10:0<0,1,1{Off,On}>Out 10
+slider11:0<0,1,1{Off,On}>Out 11
+slider12:0<0,1,1{Off,On}>Out 12
+slider13:0<0,1,1{Off,On}>Out 13
+slider14:0<0,1,1{Off,On}>Out 14
+slider15:0<0,1,1{Off,On}>Out 15
+slider16:0<0,1,1{Off,On}>Out 16
+
+slider18:0<0,16,1{Any,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16}>Input Channel
+slider19:0<0,1,1{Drop,Pass through}>Non-matching input channels
+slider20:1<0,1,1{Off,On}>All Notes Off to Off Channel
+slider21:0<0,7,1{-,All On,All Off,Outs 1-4,Outs 5-8,Outs 9-12,Outs 13-16,Invert}>Quick Select (resets after use)
+
+in_pin:none
+out_pin:none
+
+@init
+  prev_mask = 0;
+  pending_off = 0;
+
+@slider
+  // ---- Quick Select: rewrite the 16 toggles, then reset itself ----
+  q = slider21;
+  q > 0 ? (
+    i = 0;
+    loop(16,
+      q == 1 ? slider(i+1) = 1;
+      q == 2 ? slider(i+1) = 0;
+      q == 3 ? slider(i+1) = (i >= 0  && i <= 3)  ? 1 : 0;
+      q == 4 ? slider(i+1) = (i >= 4  && i <= 7)  ? 1 : 0;
+      q == 5 ? slider(i+1) = (i >= 8  && i <= 11) ? 1 : 0;
+      q == 6 ? slider(i+1) = (i >= 12 && i <= 15) ? 1 : 0;
+      q == 7 ? slider(i+1) = slider(i+1) ? 0 : 1;
+      i += 1;
+    );
+    slider21 = 0;
+    slider_automate(327679); // sliders 1-16 + slider 21 changed
+  );
+
+  // ---- Build the enabled-channel bitmask ----
+  mask = 0;
+  i = 0;
+  loop(16,
+    slider(i+1) ? mask += 2^i;
+    i += 1;
+  );
+
+  in_ch = slider18 - 1;     // -1 = Any, 0-15 = channels 1-16
+  pass_other = slider19;
+
+  // ---- Channels that just got switched off need a cleanup ----
+  slider20 ? pending_off = pending_off | (prev_mask & (mask ^ 65535));
+  prev_mask = mask;
+
+@block
+  // Release anything hanging on channels that were just disabled
+  pending_off ? (
+    ch = 0;
+    loop(16,
+      (pending_off & 2^ch) ? (
+        midisend(0, $xB0 | ch, 64, 0);   // sustain off
+        midisend(0, $xB0 | ch, 123, 0);  // all notes off
+      );
+      ch += 1;
+    );
+    pending_off = 0;
+  );
+
+  while (midirecv(offset, msg1, msg2, msg3)) (
+    status  = msg1 & $xF0;
+    channel = msg1 & $x0F;
+
+    status >= $x80 && status <= $xEF ? (
+      // Channel voice message
+      (in_ch < 0 || channel == in_ch) ? (
+        ch = 0;
+        loop(16,
+          (mask & 2^ch) ? midisend(offset, status | ch, msg2, msg3);
+          ch += 1;
+        );
+      ) : (
+        pass_other ? midisend(offset, msg1, msg2, msg3);
+      );
+    ) : (
+      // System / realtime messages always pass through
+      midisend(offset, msg1, msg2, msg3);
+    );
+  );

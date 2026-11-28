@@ -1,0 +1,45 @@
+desc:MIDI One Channel TO All (1 → all 16)
+//tags: MIDI routing
+//author: Harley Ganiere
+
+slider1:0<0,16,1{Any,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16}>Input Channel
+slider2:1<0,1,1{Off,On}>Pass original channel through
+
+in_pin:none
+out_pin:none
+
+@init
+  // nothing needed
+
+@slider
+  in_ch = slider1 - 1;          // -1 = Any, 0-15 = channels 1-16
+  pass_original = slider2;
+
+@block
+  while (midirecv(offset, msg1, msg2, msg3)) (
+    status  = msg1 & $xF0;
+    channel = msg1 & $x0F;
+
+    // Only process channel voice messages (0x80–0xEF)
+    // System messages (0xF0+) are always passed through unchanged
+    status >= $x80 && status <= $xEF ? (
+      // Check if this message matches the selected input channel
+      (in_ch < 0 || channel == in_ch) ? (
+        // Fan-out to all 16 channels
+        ch = 0;
+        loop(16,
+          midisend(offset, status | ch, msg2, msg3);
+          ch += 1;
+        );
+
+        // Optionally also keep the original channel (already covered above)
+        // The loop above already sends to every channel including the original one
+      ) : (
+        // Wrong channel → just pass through if desired
+        pass_original ? midisend(offset, msg1, msg2, msg3);
+      );
+    ) : (
+      // Non-voice / system messages always pass through
+      midisend(offset, msg1, msg2, msg3);
+    );
+  );
